@@ -193,18 +193,88 @@
       animation: tile-appear 130ms ease-out;
     }
 
-    .tile-new { animation: tile-appear 220ms ease-out; }
-    .tile-merged { animation: tile-merge 360ms ease-out; }
+    .tile-new {
+      animation: tile-spawn 180ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+      will-change: transform, opacity;
+    }
 
-    @keyframes tile-appear {
-      from { opacity: 0.35; }
-      to { opacity: 1; }
+    .tile-merged {
+      animation: tile-impact 320ms cubic-bezier(0.22, 0.75, 0.35, 1) both;
+      z-index: 2;
+      will-change: transform, filter;
+    }
+
+    @keyframes tile-spawn {
+      0% { opacity: 0; transform: scale(0); }
+      70% { opacity: 1; transform: scale(1.08); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes tile-impact {
+      0% { transform: scale(1); filter: brightness(1); }
+      42% { transform: scale(1.25); filter: brightness(1.18); }
+      68% { transform: scale(.92); filter: brightness(1.08); }
+      82% { transform: scale(1.06); }
+      100% { transform: scale(1); filter: brightness(1); }
     }
 
     @keyframes tile-merge {
       0% { box-shadow: inset 0 0 0 0 rgba(255, 255, 255, 0); }
       45% { box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.6); }
       100% { box-shadow: inset 0 0 0 0 rgba(255, 255, 255, 0); }
+    }
+
+    .board.shake {
+      animation: board-shake 150ms cubic-bezier(.36,.07,.19,.97) both;
+    }
+
+    @keyframes board-shake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-4px, 2px) rotate(-0.25deg); }
+      40% { transform: translate(4px, -2px) rotate(0.25deg); }
+      60% { transform: translate(-3px, -1px); }
+      80% { transform: translate(2px, 2px); }
+    }
+
+    .merge-ripple {
+      position: absolute;
+      z-index: 5;
+      width: 42%;
+      aspect-ratio: 1;
+      border: 3px solid var(--ripple-color);
+      border-radius: 50%;
+      box-shadow: 0 0 14px var(--ripple-color), inset 0 0 10px var(--ripple-color);
+      pointer-events: none;
+      transform: translate(-50%, -50%) scale(.35);
+      animation: ripple-out 360ms ease-out forwards;
+    }
+
+    @keyframes ripple-out {
+      0% { opacity: .95; transform: translate(-50%, -50%) scale(.35); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(1.75); }
+    }
+
+    .juice-particle {
+      position: absolute;
+      z-index: 6;
+      width: var(--particle-size);
+      height: var(--particle-size);
+      border-radius: var(--particle-radius);
+      background: var(--particle-color);
+      box-shadow: 0 0 6px var(--particle-color);
+      pointer-events: none;
+      will-change: transform, opacity;
+    }
+
+    .floating-score {
+      position: absolute;
+      z-index: 8;
+      color: #776e65;
+      font-size: 18px;
+      font-weight: 800;
+      text-shadow: 0 1px 0 #fffaf4;
+      pointer-events: none;
+      will-change: transform, opacity;
     }
 
     [data-value="2"]    { background: #eee4da; color: #776e65; }
@@ -494,6 +564,7 @@
       let hasWon = false;
       let touchStart = null;
       let mergeAnimating = false;
+      let inputBuffer = null;
       let language = loadLanguage();
       let activeOverlay = null;
 
@@ -636,9 +707,10 @@
             if (grid[row][col] === 0) empty.push([row, col]);
           }
         }
-        if (empty.length === 0) return;
+        if (empty.length === 0) return null;
         const [row, col] = empty[Math.floor(Math.random() * empty.length)];
         grid[row][col] = Math.random() < 0.9 ? 2 : 4;
+        return [row, col];
       }
 
       function updateScore(added = 0) {
@@ -656,6 +728,8 @@
 
       function render({ spawned = null, merged = [], motions = [] } = {}) {
         boardElement.querySelectorAll(".cell").forEach((cell) => cell.remove());
+        boardElement.querySelectorAll(".merge-ripple, .juice-particle, .floating-score").forEach((effect) => effect.remove());
+        const spawnedCells = Array.isArray(spawned) ? spawned : (spawned ? [spawned] : []);
         for (let row = 0; row < SIZE; row += 1) {
           for (let col = 0; col < SIZE; col += 1) {
             const cell = document.createElement("div");
@@ -671,7 +745,7 @@
               tile.textContent = String(value);
               tile.setAttribute("aria-label", String(value));
               if (value > 2048) tile.classList.add("tile-large");
-              if (spawned && spawned[0] === row && spawned[1] === col) tile.classList.add("tile-new");
+              if (spawnedCells.some(([spawnRow, spawnCol]) => spawnRow === row && spawnCol === col)) tile.classList.add("tile-new");
               if (merged.some(([mergedRow, mergedCol]) => mergedRow === row && mergedCol === col)) {
                 tile.classList.add("tile-merged");
               }
@@ -703,17 +777,115 @@
           const destination = destinationCell.getBoundingClientRect();
           const offsetX = source.left - destination.left;
           const offsetY = source.top - destination.top;
+          const horizontal = from[0] === to[0];
+          const stretch = horizontal
+            ? (to[1] > from[1] ? "translate(0, 0) scaleX(1.08) scaleY(.92)" : "translate(0, 0) scaleX(1.08) scaleY(.92)")
+            : "translate(0, 0) scaleX(.92) scaleY(1.08)";
           tile.animate(
             [
               { transform: `translate(${offsetX}px, ${offsetY}px)` },
-              { transform: "translate(0, 0)" },
+              { transform: stretch, offset: .78 },
+              { transform: "translate(0, 0) scale(1)", offset: 1 },
             ],
             {
-              duration: 170,
-              easing: "cubic-bezier(0.2, 0.7, 0.2, 1)",
+              duration: 180,
+              easing: "cubic-bezier(0.25, 1, 0.5, 1)",
+              fill: "both",
             }
           );
         });
+      }
+
+      function tileColor(value) {
+        const styles = getComputedStyle(document.documentElement);
+        const tile = document.querySelector(`[data-value="${value}"]`);
+        return tile ? getComputedStyle(tile).backgroundColor : "#edc22e";
+      }
+
+      function getImpactCoordinates(row, col) {
+        const cell = boardElement.querySelector(`.cell[data-row="${row}"][data-col="${col}"]`);
+        if (!cell) return null;
+        const boardRect = boardElement.getBoundingClientRect();
+        const cellRect = cell.getBoundingClientRect();
+        return {
+          x: cellRect.left - boardRect.left + cellRect.width / 2,
+          y: cellRect.top - boardRect.top + cellRect.height / 2,
+        };
+      }
+
+      function createMergeEffects(merged = [], gainedValues = []) {
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        merged.forEach(([row, col], index) => {
+          const point = getImpactCoordinates(row, col);
+          if (!point) return;
+          const value = gainedValues[index] || 0;
+          const color = tileColor(value);
+          const highValue = value >= 512;
+          const rippleColor = highValue
+            ? (value >= 2048 ? "#a855f7" : value >= 1024 ? "#38bdf8" : "#edc22e")
+            : color;
+
+          const ripple = document.createElement("span");
+          ripple.className = "merge-ripple";
+          ripple.style.left = `${point.x}px`;
+          ripple.style.top = `${point.y}px`;
+          ripple.style.setProperty("--ripple-color", rippleColor);
+          boardElement.append(ripple);
+          ripple.addEventListener("animationend", () => ripple.remove(), { once: true });
+
+          const particleCount = 6 + Math.floor(Math.random() * 7);
+          for (let particleIndex = 0; particleIndex < particleCount; particleIndex += 1) {
+            const particle = document.createElement("span");
+            const angle = (Math.PI * 2 * particleIndex) / particleCount + (Math.random() - .5) * .7;
+            const distance = 28 + Math.random() * 38;
+            const size = 5 + Math.random() * 7;
+            particle.className = "juice-particle";
+            particle.style.left = `${point.x}px`;
+            particle.style.top = `${point.y}px`;
+            particle.style.setProperty("--particle-size", `${size}px`);
+            particle.style.setProperty("--particle-radius", Math.random() > .45 ? "50%" : "2px");
+            particle.style.setProperty("--particle-color", color);
+            boardElement.append(particle);
+            particle.animate(
+              [
+                { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+                { transform: `translate(${Math.cos(angle) * distance * .55}px, ${Math.sin(angle) * distance * .55 - 12}px) scale(.9)`, opacity: .9, offset: .45 },
+                { transform: `translate(${Math.cos(angle) * distance}px, ${Math.sin(angle) * distance + 34}px) scale(.15)`, opacity: 0 },
+              ],
+              {
+                duration: 560 + Math.random() * 180,
+                easing: "cubic-bezier(.16,.75,.32,1)",
+                fill: "forwards",
+              }
+            ).onfinish = () => particle.remove();
+          }
+        });
+
+        if (merged.length > 1 || merged.some(([row, col]) => (grid[row][col] || 0) >= 512)) {
+          boardElement.classList.remove("shake");
+          void boardElement.offsetWidth;
+          boardElement.classList.add("shake");
+          boardElement.addEventListener("animationend", () => boardElement.classList.remove("shake"), { once: true });
+        }
+        if (navigator.vibrate) navigator.vibrate(15);
+      }
+
+      function createFloatingScore(point, added) {
+        if (added <= 0) return;
+        const label = document.createElement("span");
+        label.className = "floating-score";
+        label.textContent = `+${added}`;
+        label.style.left = `${point.x}px`;
+        label.style.top = `${point.y}px`;
+        boardElement.append(label);
+        label.animate(
+          [
+            { transform: "translate(-50%, -20%) scale(.85)", opacity: 0 },
+            { transform: "translate(-50%, -55%) scale(1)", opacity: 1, offset: .18 },
+            { transform: "translate(-50%, -155%) scale(.95)", opacity: 0 },
+          ],
+          { duration: 800, easing: "cubic-bezier(.2,.8,.3,1)", fill: "forwards" }
+        ).onfinish = () => label.remove();
       }
 
       function showOverlay(titleKey, messageKey, params, buttons) {
@@ -752,11 +924,15 @@
         runId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         hasWon = false;
         mergeAnimating = false;
+        inputBuffer = null;
         hideOverlay();
-        addRandomTile();
-        addRandomTile();
+        const spawned = [];
+        const firstSpawn = addRandomTile();
+        if (firstSpawn) spawned.push(firstSpawn);
+        const secondSpawn = addRandomTile();
+        if (secondSpawn) spawned.push(secondSpawn);
         updateScore();
-        render();
+        render({ spawned });
       }
 
       // 每条线都按“滑动方向优先”的顺序处理，合并后的方块不会再次参与本次合并。
@@ -810,7 +986,8 @@
       }
 
       function move(direction) {
-        if (!overlayElement.hidden || mergeAnimating) return;
+        if (!overlayElement.hidden) return;
+        boardElement.getAnimations({ subtree: true }).forEach((animation) => animation.cancel());
         const nextGrid = emptyGrid();
         const mergedCells = [];
         const motions = [];
@@ -845,16 +1022,16 @@
           best = score;
           saveBest();
         }
-        addRandomTile();
+        const spawned = addRandomTile();
         updateScore(gained);
-        render({ merged: mergedCells, motions });
+        render({ spawned: spawned ? [spawned] : [], merged: mergedCells, motions });
+        mergeAnimating = mergedCells.length > 0;
 
-        if (
-          !window.matchMedia("(prefers-reduced-motion: reduce)").matches &&
-          motions.some(({ from, to }) => from[0] !== to[0] || from[1] !== to[1])
-        ) {
-          mergeAnimating = true;
-          window.setTimeout(() => { mergeAnimating = false; }, mergedCells.length > 0 ? 360 : 170);
+        if (mergedCells.length > 0) {
+          const gainedValues = mergedCells.map(([row, col]) => grid[row][col]);
+          createMergeEffects(mergedCells, gainedValues);
+          const firstPoint = getImpactCoordinates(...mergedCells[0]);
+          if (firstPoint) createFloatingScore(firstPoint, gained);
         }
 
         if (!hasWon && grid.some((row) => row.includes(2048))) {
@@ -882,7 +1059,9 @@
         };
         if (directions[key]) {
           event.preventDefault();
-          move(directions[key]);
+          inputBuffer = directions[key];
+          move(inputBuffer);
+          inputBuffer = null;
         }
       });
 
@@ -897,9 +1076,11 @@
         const deltaY = event.changedTouches[0].clientY - touchStart.y;
         touchStart = null;
         if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < 24) return;
-        move(Math.abs(deltaX) > Math.abs(deltaY)
+        inputBuffer = Math.abs(deltaX) > Math.abs(deltaY)
           ? (deltaX > 0 ? "right" : "left")
-          : (deltaY > 0 ? "down" : "up"));
+          : (deltaY > 0 ? "down" : "up");
+        move(inputBuffer);
+        inputBuffer = null;
       }, { passive: true });
 
       boardElement.addEventListener("touchcancel", () => { touchStart = null; }, { passive: true });
